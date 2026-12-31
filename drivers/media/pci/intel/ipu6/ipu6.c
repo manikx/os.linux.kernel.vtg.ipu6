@@ -238,7 +238,7 @@ ipu6_pkg_dir_configure_spc(struct ipu6_device *isp,
 	void __iomem *spc_base;
 	u32 server_fw_addr;
 	dma_addr_t dma_addr;
-	u32 pg_offset;
+	u64 pg_offset;
 
 	server_fw_addr = lower_32_bits(*(pkg_dir + (pkg_dir_idx + 1) * 2));
 	if (pkg_dir_idx == IPU6_CPD_PKG_DIR_ISYS_SERVER_IDX)
@@ -246,14 +246,32 @@ ipu6_pkg_dir_configure_spc(struct ipu6_device *isp,
 	else
 		dma_addr = sg_dma_address(isp->psys->fw_sgt.sgl);
 
-	pg_offset = server_fw_addr - dma_addr;
+	pg_offset = (u64)server_fw_addr - (u64)dma_addr;
+	/*
+	 * pkg_dir and the CPD image are both firmware-writable DMA memory;
+	 * validate pg_offset against the actual image size before
+	 * dereferencing prog, instead of reading past the firmware image.
+	 */
+	if (pg_offset > isp->cpd_fw->size ||
+	    isp->cpd_fw->size - pg_offset < sizeof(*prog)) {
+		dev_err(&isp->pdev->dev,
+			"invalid SPC program offset from pkg_dir\n");
+		return;
+	}
 	prog = (struct ipu6_cell_program *)((uintptr_t)isp->cpd_fw->data +
 					    pg_offset);
 	spc_base = base + prog->regs_addr;
-	if (spc_base != (base + hw_variant->spc_offset))
+	if (spc_base != (base + hw_variant->spc_offset)) {
 		dev_warn(&isp->pdev->dev,
 			 "SPC reg addr %p not matching value from CPD %p\n",
 			 base + hw_variant->spc_offset, spc_base);
+		/*
+		 * prog->regs_addr is firmware-writable; never let it steer
+		 * where the following writel()s land. Always use the
+		 * driver-known-good offset.
+		 */
+		spc_base = base + hw_variant->spc_offset;
+	}
 	writel(server_fw_addr + prog->blob_offset +
 	       prog->icache_source, spc_base + IPU6_PSYS_REG_SPC_ICACHE_BASE);
 	writel(IPU6_INFO_REQUEST_DESTINATION_IOSF,
