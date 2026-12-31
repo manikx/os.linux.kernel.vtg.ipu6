@@ -271,9 +271,16 @@ static void l2_unmap(struct ipu6_mmu_info *mmu_info, unsigned long iova,
 			l1_idx, iova);
 
 		if (mmu_info->l1_pt[l1_idx] == mmu_info->dummy_l2_pteval) {
+			size_t slot_pages = ISP_L2PT_PTES -
+				((iova & ISP_L2PT_MASK) >> ISP_L2PT_SHIFT);
+			size_t skip = min_t(size_t, size, slot_pages * ISP_PAGE_SIZE);
+
 			dev_err(mmu_info->dev,
 				"unmap not mapped iova 0x%8.8lx l1 index %u\n",
 				iova, l1_idx);
+			/* Skip the unpopulated slot so iova/size stay in sync. */
+			iova += skip;
+			size -= skip;
 			continue;
 		}
 		l2_pt = mmu_info->l2_pts[l1_idx];
