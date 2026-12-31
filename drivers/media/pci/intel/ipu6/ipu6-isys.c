@@ -926,21 +926,53 @@ static const struct dev_pm_ops isys_pm_ops = {
 	.resume = isys_resume,
 };
 
+/*
+ * Host-only record of each message buffer's true DMA address. The copy in
+ * struct isys_fw_msgs lives in firmware-writable memory and must not be used
+ * as the free operand.
+ */
+struct isys_fw_msg_dma_entry {
+	struct list_head head;
+	void *vaddr;
+	dma_addr_t dma_addr;
+};
+
+static dma_addr_t isys_fw_msg_dma_addr(struct ipu6_isys *isys, void *vaddr)
+{
+	struct isys_fw_msg_dma_entry *e, *tmp;
+	dma_addr_t dma_addr = 0;
+	unsigned long flags;
+
+	spin_lock_irqsave(&isys->listlock, flags);
+	list_for_each_entry_safe(e, tmp, &isys->fw_msg_dma_list, head) {
+		if (e->vaddr != vaddr)
+			continue;
+		dma_addr = e->dma_addr;
+		list_del(&e->head);
+		kfree(e);
+		break;
+	}
+	spin_unlock_irqrestore(&isys->listlock, flags);
+
+	return dma_addr;
+}
+
 static void free_fw_msg_bufs(struct ipu6_isys *isys)
 {
 	struct isys_fw_msgs *fwmsg, *safe;
 
 	list_for_each_entry_safe(fwmsg, safe, &isys->framebuflist, head)
 		ipu6_dma_free(isys->adev, sizeof(struct isys_fw_msgs), fwmsg,
-			      fwmsg->dma_addr, 0);
+			      isys_fw_msg_dma_addr(isys, fwmsg), 0);
 
 	list_for_each_entry_safe(fwmsg, safe, &isys->framebuflist_fw, head)
 		ipu6_dma_free(isys->adev, sizeof(struct isys_fw_msgs), fwmsg,
-			      fwmsg->dma_addr, 0);
+			      isys_fw_msg_dma_addr(isys, fwmsg), 0);
 }
 
 static int alloc_fw_msg_bufs(struct ipu6_isys *isys, int amount)
 {
+	struct isys_fw_msg_dma_entry *entry;
 	struct isys_fw_msgs *addr;
 	dma_addr_t dma_addr;
 	unsigned long flags;
@@ -951,9 +983,19 @@ static int alloc_fw_msg_bufs(struct ipu6_isys *isys, int amount)
 				      &dma_addr, GFP_KERNEL, 0);
 		if (!addr)
 			break;
+
+		entry = kmalloc_obj(*entry);
+		if (!entry) {
+			ipu6_dma_free(isys->adev, sizeof(*addr), addr,
+				      dma_addr, 0);
+			break;
+		}
+		entry->vaddr = addr;
+		entry->dma_addr = dma_addr;
 		addr->dma_addr = dma_addr;
 
 		spin_lock_irqsave(&isys->listlock, flags);
+		list_add(&entry->head, &isys->fw_msg_dma_list);
 		list_add(&addr->head, &isys->framebuflist);
 		spin_unlock_irqrestore(&isys->listlock, flags);
 	}
@@ -968,7 +1010,7 @@ static int alloc_fw_msg_bufs(struct ipu6_isys *isys, int amount)
 		list_del(&addr->head);
 		spin_unlock_irqrestore(&isys->listlock, flags);
 		ipu6_dma_free(isys->adev, sizeof(struct isys_fw_msgs), addr,
-			      addr->dma_addr, 0);
+			      isys_fw_msg_dma_addr(isys, addr), 0);
 		spin_lock_irqsave(&isys->listlock, flags);
 	}
 	spin_unlock_irqrestore(&isys->listlock, flags);
@@ -1078,6 +1120,7 @@ static int isys_probe(struct auxiliary_device *auxdev,
 	spin_lock_init(&isys->listlock);
 	INIT_LIST_HEAD(&isys->framebuflist);
 	INIT_LIST_HEAD(&isys->framebuflist_fw);
+	INIT_LIST_HEAD(&isys->fw_msg_dma_list);
 
 	isys->icache_prefetch = 0;
 

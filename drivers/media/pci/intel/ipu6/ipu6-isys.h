@@ -161,6 +161,7 @@ struct ipu6_isys {
 	spinlock_t listlock;	/* Protect framebuflist */
 	struct list_head framebuflist;
 	struct list_head framebuflist_fw;
+	struct list_head fw_msg_dma_list;	/* host-only, never shared with fw */
 	struct v4l2_async_notifier notifier;
 	struct isys_iwake_watermark iwake_watermark;
 };
