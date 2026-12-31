@@ -92,6 +92,15 @@ struct ipu6_fw_com_context {
 
 	struct ipu6_fw_sys_queue *input_queue;	/* array of host to SP queues */
 	struct ipu6_fw_sys_queue *output_queue;	/* array of SP to host */
+	/*
+	 * Host-only, trusted mirror of each queue's host_address: the
+	 * queues themselves live in the firmware-writable DMA buffer above,
+	 * so host_address there must never be read back and used as an
+	 * address to store through - see ipu6_send_get_token()/
+	 * ipu6_recv_get_token().
+	 */
+	u64 *input_host_addr;
+	u64 *output_host_addr;
 
 	u32 config_vied_addr;
 
@@ -215,6 +224,21 @@ void *ipu6_fw_com_prepare(struct ipu6_fw_com_cfg *cfg,
 
 	ctx->dma_size = sizeall;
 
+	ctx->input_host_addr = kcalloc(cfg->num_input_queues,
+				       sizeof(*ctx->input_host_addr),
+				       GFP_KERNEL);
+	ctx->output_host_addr = kcalloc(cfg->num_output_queues,
+					sizeof(*ctx->output_host_addr),
+					GFP_KERNEL);
+	if (!ctx->input_host_addr || !ctx->output_host_addr) {
+		dev_err(dev, "failed to allocate host_address mirror\n");
+		ipu6_dma_free(adev, sizeall, ctx->dma_buffer, ctx->dma_addr, 0);
+		kfree(ctx->input_host_addr);
+		kfree(ctx->output_host_addr);
+		kfree(ctx);
+		return NULL;
+	}
+
 	config_host_addr = ctx->dma_buffer;
 	ctx->config_vied_addr = ctx->dma_addr;
 
@@ -244,10 +268,12 @@ void *ipu6_fw_com_prepare(struct ipu6_fw_com_cfg *cfg,
 	res.reg = SYSCOM_QPR_BASE_REG;
 	res.host_address = (uintptr_t)(ctx->dma_buffer + offset);
 	res.vied_address = ctx->dma_addr + offset;
-	for (i = 0; i < cfg->num_input_queues; i++)
+	for (i = 0; i < cfg->num_input_queues; i++) {
 		ipu6_sys_queue_init(ctx->input_queue + i,
 				    cfg->input[i].queue_size,
 				    cfg->input[i].token_size, &res);
+		ctx->input_host_addr[i] = ctx->input_queue[i].host_address;
+	}
 
 	/* initialize output queues */
 	offset += sizeinput;
@@ -257,6 +283,7 @@ void *ipu6_fw_com_prepare(struct ipu6_fw_com_cfg *cfg,
 		ipu6_sys_queue_init(ctx->output_queue + i,
 				    cfg->output[i].queue_size,
 				    cfg->output[i].token_size, &res);
+		ctx->output_host_addr[i] = ctx->output_queue[i].host_address;
 	}
 
 	return ctx;
@@ -317,6 +344,8 @@ int ipu6_fw_com_release(struct ipu6_fw_com_context *ctx, unsigned int force)
 
 	ipu6_dma_free(ctx->adev, ctx->dma_size,
 		      ctx->dma_buffer, ctx->dma_addr, 0);
+	kfree(ctx->input_host_addr);
+	kfree(ctx->output_host_addr);
 	kfree(ctx);
 	return 0;
 }
@@ -358,7 +387,8 @@ void *ipu6_send_get_token(struct ipu6_fw_com_context *ctx, int q_nbr)
 
 	index = readl(q_dmem + FW_COM_WR_REG);
 
-	return (void *)((uintptr_t)q->host_address + index * q->token_size);
+	return (void *)((uintptr_t)ctx->input_host_addr[q_nbr] +
+			index * q->token_size);
 }
 EXPORT_SYMBOL_NS_GPL(ipu6_send_get_token, "INTEL_IPU6");
 
@@ -395,7 +425,8 @@ void *ipu6_recv_get_token(struct ipu6_fw_com_context *ctx, int q_nbr)
 	if (!packets)
 		return NULL;
 
-	return (void *)((uintptr_t)q->host_address + rd * q->token_size);
+	return (void *)((uintptr_t)ctx->output_host_addr[q_nbr] +
+			rd * q->token_size);
 }
 EXPORT_SYMBOL_NS_GPL(ipu6_recv_get_token, "INTEL_IPU6");
 
