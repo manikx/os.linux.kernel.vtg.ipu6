@@ -146,6 +146,9 @@ static int get_dummy_page(struct ipu6_mmu_info *mmu_info)
 
 	dev_dbg(mmu_info->dev, "dummy_page: get_zeroed_page() == %p\n", pt);
 
+	/* The IPU does not snoop the CPU cache: flush the zero fill before mapping. */
+	clflush_cache_range(pt, PAGE_SIZE);
+
 	dma = map_single(mmu_info, pt);
 	if (!dma) {
 		dev_err(mmu_info->dev, "Failed to map dummy page\n");
@@ -526,6 +529,10 @@ int ipu6_mmu_hw_init(struct ipu6_mmu *mmu)
 			dev_err(mmu->dev, "insufficient memory for trash buffer\n");
 			return -ENOMEM;
 		}
+
+		/* Zero and flush the page before it is device-mapped. */
+		memset(page_address(mmu->trash_page), 0, PAGE_SIZE);
+		clflush_cache_range(page_address(mmu->trash_page), PAGE_SIZE);
 
 		ret = allocate_trash_buffer(mmu);
 		if (ret) {
