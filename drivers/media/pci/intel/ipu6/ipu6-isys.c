@@ -1021,16 +1021,27 @@ void ipu6_cleanup_fw_msg_bufs(struct ipu6_isys *isys)
 
 void ipu6_put_fw_msg_buf(struct ipu6_isys *isys, uintptr_t data)
 {
-	struct isys_fw_msgs *msg;
+	struct isys_fw_msgs *msg, *safe;
 	unsigned long flags;
 	void *ptr = (void *)data;
+	bool found = false;
 
 	if (!ptr)
 		return;
 
 	spin_lock_irqsave(&isys->listlock, flags);
-	msg = container_of(ptr, struct isys_fw_msgs, fw_msg.dummy);
-	list_move(&msg->head, &isys->framebuflist);
+	/* data comes from firmware: only act on a node the host handed out. */
+	list_for_each_entry_safe(msg, safe, &isys->framebuflist_fw, head) {
+		if (&msg->fw_msg.dummy == ptr) {
+			found = true;
+			break;
+		}
+	}
+	if (found)
+		list_move(&msg->head, &isys->framebuflist);
+	else
+		dev_warn(&isys->adev->auxdev.dev,
+			 "fw returned unknown buf_id 0x%lx\n", (unsigned long)data);
 	spin_unlock_irqrestore(&isys->listlock, flags);
 }
 
