@@ -540,6 +540,9 @@ int ipu6_mmu_hw_init(struct ipu6_mmu *mmu)
 	mmu->ready = true;
 	spin_unlock_irqrestore(&mmu->ready_lock, flags);
 
+	/* Drop translations left stale while ready was false (suspend rollback). */
+	tlb_invalidate(mmu);
+
 	return 0;
 }
 EXPORT_SYMBOL_NS_GPL(ipu6_mmu_hw_init, "INTEL_IPU6");
