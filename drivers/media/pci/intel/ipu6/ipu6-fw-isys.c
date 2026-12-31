@@ -174,13 +174,20 @@ int ipu6_fw_isys_close(struct ipu6_isys *isys)
 
 void ipu6_fw_isys_cleanup(struct ipu6_isys *isys)
 {
+	unsigned long flags;
+	void *fwcom;
 	int ret;
 
-	ret = ipu6_fw_com_release(isys->fwcom, 1);
+	/* Clear under power_lock before release, like ipu6_fw_isys_close(). */
+	spin_lock_irqsave(&isys->power_lock, flags);
+	fwcom = isys->fwcom;
+	isys->fwcom = NULL;
+	spin_unlock_irqrestore(&isys->power_lock, flags);
+
+	ret = ipu6_fw_com_release(fwcom, 1);
 	if (ret < 0)
 		dev_warn(&isys->adev->auxdev.dev,
 			 "Device busy, fw_com release failed.");
-	isys->fwcom = NULL;
 }
 
 static void start_sp(struct ipu6_bus_device *adev)
