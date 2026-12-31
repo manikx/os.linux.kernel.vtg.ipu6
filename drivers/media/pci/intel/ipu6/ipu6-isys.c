@@ -1206,6 +1206,7 @@ static u32 resp_type_to_index(int type)
 static int isys_isr_one(struct ipu6_bus_device *adev)
 {
 	struct ipu6_isys *isys = ipu6_bus_get_drvdata(adev);
+	struct ipu6_fw_isys_resp_info_abi resp_data;
 	struct ipu6_fw_isys_resp_info_abi *resp;
 	struct ipu6_isys_stream *stream;
 	struct ipu6_isys_csi2 *csi2 = NULL;
@@ -1218,6 +1219,10 @@ static int isys_isr_one(struct ipu6_bus_device *adev)
 	resp = ipu6_fw_isys_get_resp(isys->fwcom, IPU6_BASE_MSG_RECV_QUEUES);
 	if (!resp)
 		return 1;
+
+	/* resp is firmware-writable memory: work on a snapshot. */
+	resp_data = *resp;
+	resp = &resp_data;
 
 	ts = (u64)resp->timestamp[1] << 32 | resp->timestamp[0];
 
