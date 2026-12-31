@@ -473,6 +473,14 @@ static int ipu6_isys_fw_pin_cfg(struct ipu6_isys_video *av,
 	fmt = *v4l2_subdev_state_get_format(state, src_pad->index, src_stream);
 	v4l2_crop = *v4l2_subdev_state_get_crop(state, src_pad->index, src_stream);
 
+	/* nof_*_pins live in fw-shared memory; bound them before indexing. */
+	if (input_pins >= IPU6_MAX_IPINS) {
+		dev_err(&isys->adev->auxdev.dev,
+			"too many input pins (%d) for stream\n",
+			input_pins + 1);
+		return -EINVAL;
+	}
+
 	input_pin = &cfg->input_pins[input_pins];
 	input_pin->input_res.width = fmt.width;
 	input_pin->input_res.height = fmt.height;
@@ -487,6 +495,13 @@ static int ipu6_isys_fw_pin_cfg(struct ipu6_isys_video *av,
 	input_pin->crop_first_and_last_lines = v4l2_crop.top & 1;
 
 	output_pins = cfg->nof_output_pins++;
+	if (output_pins >= IPU6_MAX_OPINS) {
+		dev_err(&isys->adev->auxdev.dev,
+			"too many output pins (%d) for stream\n",
+			output_pins + 1);
+		return -EINVAL;
+	}
+
 	aq->fw_output = output_pins;
 	stream->output_pins_queue[output_pins] = aq;
 
